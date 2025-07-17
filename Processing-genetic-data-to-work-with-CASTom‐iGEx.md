@@ -1,5 +1,5 @@
 ## Obtaining PriLer models
-Reference PriLer models can be obtained from 
+Reference PriLer models can be downloaded from 
 https://figshare.com/articles/dataset/Trained_PriLer_models_on_European_ancestry_individuals/22347574/2. 
 
 Models consist of four parts: 
@@ -33,19 +33,21 @@ This step can typically be done using PLINK 2.0 (https://www.cog-genomics.org/pl
 format (`exampleDataset.bed` + `exampleDataset.bim` + `exampleDataset.fam`) not split by chromosomes, the command will
 look like this:
 
+We start with summarizing the information about the variants in the example dataset, including alternative allele
+frequencies:
+
 ```bash
 for c in {1..22}; do 
   plink2 \
     --bfile "${path_to_data}/exampleDataset" \
     --chr "${c}" \
     --freq cols=+pos \
-    --recode oxford bgz ref-first \
     --out "${path_to_data}/exampleDataset_chr${c}"
 done
 ```
 
-This command in addition calculates allele frequencies, which are then matched together with the reference variant
-annotation information to find the intersection of the variants and correct REF/ALT pairs using a custom script:
+This command produces `.afreq` files per each chromosome. We then match the information about the variants 
+between the new data and the reference model using a custom script provided with `CASTom-iGEx`:
 
 ```bash
 ${path_to_castom}/Software/model_prediction/matchGenotypeModel.R \
@@ -63,13 +65,28 @@ files created by PLINK in the previous step. To compare frequencies of alternati
 new data, we specify the name of the column with this info in the variant annotation files with `--altFrqColumn` 
 (for models trained on CMC data we would use "ALT_freq" instead of "EXP_FREQ_A1_GTEx") and maximum allowed absolute 
 difference in frequency with `--altFrqDiff` (0.15 is the default). You can omit `--altFrqColumn` parameter to skip the
-check (e.g. when working with custom trained PriLer models), but it is recommended to do it when this information is
+check (e.g. when working with custom PriLer models), but it is recommended to do it when this information is
 available.
 
 The script produces harmonized variant information files `Genotype_VariantsInfo_matched_PGCgwas-CADgwas_example_chr...`
 and a file with the overall match statistics `example_match_stats.txt`, which contains variant filtering details
 for each chromosome and in total. Importantly, if the total percentage of variants shared with the reference is below 
 60%, the script will provide a warning that the chosen model might perform poorly with the new data.
+
+<details>
+<summary><b>Explanation of the matching stats file format:</b></summary>
+
+| Column | Description |
+| ------------- | ------------- |
+| *chr* | Chromosome  |
+| *snps_model* | N SNPs in the reference model |
+| *snps_cohort* | N SNPs in the dataset |
+| *common_snps* | N SNPs shared between the reference and the dataset |
+| *ref_alt_rev* | N SNPs that had to be flipped (reference/alternative allele) to match the model |
+| *alt_frq_fail* | N matched SNPs that didn't pass alternative allele frequency check |
+| *snps_final* | N matched SNPs that passed frequency check |
+| *model_perc* | % SNPs in the reference that were matched and passed the frequency check |
+</details>
 
 ## Converting genetic data to PriLer-compatible dosage format
 
@@ -78,27 +95,40 @@ Harmonized variant information files are next used to filter the genetic data ac
 ```bash
 for c in {1..22}; do 
   plink2 \
-    --gen "${path_to_data}/exampleDataset_chr${c}.gen.gz" ref-first \
-    --sample "${path_to_data}/exampleDataset_chr${c}.sample" \
+    --bfile "${path_to_data}/exampleDataset" \
     --extract <(cut -f 3 "${path_to_data}/Genotype_VariantsInfo_matched_PGCgwas-CADgwas_example_chr${c}.txt") \
-    --ref-allele force "${path_to_data}/Genotype_VariantsInfo_matched_PGCgwas-CADgwas_example_chr${c}.txt" 5 3 \
-    --recode oxford bgz ref-first \
+    --ref-allele force "${path_to_data}/Genotype_VariantsInfo_matched_PGCgwas-CADgwas_example_chr${c}.txt" 6 3 \
+    --export Av \
     --out "${path_to_data}/exampleDataset_filtered_ref_alt_chr${c}"
 done
 ```
 
-Since PriLer uses a specific genetic dosage format, one more step is required to convert the processed `.gen` files
-to this format. This is achieved using a second custom script:
+We use the `Av` (`.traw`) format to convert SNP dosages to a single value that represents alternative allele dosage. In 
+addition we also filter the dataset to include only the SNPs present in the reference model files and flip reference and
+alternative alleles where appropriate.
+Since the `Av` conversion with PLINK by default produces dosages of reference alleles, we force PLINK to treat alternative 
+alleles as the "reference" allele for this specific step. Note that it doesn't affect the definition of reference and 
+alternative alleles, which are defined in the reference model as relative to the reference hg19 genome.
+
+PriLer uses a specific genetic dosage format, so one more simple formatting step is required to convert the processed 
+`.traw` files to this format. This is achieved using a second custom script:
 
 ```bash
 ${path_to_castom}/Software/model_prediction/formatGenotypeDosage.R \
-  --genFile "${path_to_data}/exampleDataset_filtered_ref_alt_" \
+  --trawFile "${path_to_data}/exampleDataset_filtered_ref_alt_" \
+  --sampleFile "${path_to_data}/exampleDataset.fam" \
+  --sampleNameColumn 2 \
   --dosageThresh 0.1 \
   --outDosageFold "${path_to_data}"
 ```
 
+Depending on the dataset, the individual Ids might have different naming scheme. The `--sampleNameColumn` allows to pick
+which column to use as individual Ids (column names) in the processed genotype files. Typically, "1" corresponds to `FID`
+and "2" corresponds to `IID`. `IID` is the standard choice, but to be safe, the default setting of this parameter is to
+concatenate `FID` and `IID`. Check the starting sample annotation file and the header of the processed genotype files -
+in the next steps the sample metadata file (see below) must have the same individual Ids as the columns in the processed files.
 Dosage values below a certain value can be rounded to 0 with `--dosageThresh` parameter (0.1 is the default value).
-This script produces files `exampleDataset_filtered_ref_alt_dosage_chr...`, which are ready to use as input to PriLer.
+This script produces files `exampleDataset_filtered_ref_alt_dosage_chr...` files, which are ready to use as input to PriLer.
 
 ## Running PriLer
 
@@ -106,13 +136,13 @@ Finally, we can use the processed data to predict gene expression with a referen
 
 ```bash
 ${path_to_castom}/Software/model_prediction/PriLer_predictGeneExp_smallerVariantSet_run.R \
-  --genoDat_file "${path_to_data}/exampleDataset_filtered_ref_alt_dosage_" \
+  --genoDat_file "${path_to_data}/exampleDataset_filtered_ref_alt_" \
   --outTrain_fold "${path_to_figshare}/GTEx/tissues/${tissue}/" \
   --genoInfo_file "${path_to_data}/Genotype_VariantsInfo_matched_PGCgwas-CADgwas_example_" \
   --genoInfo_model_file "${path_to_figshare}/GTEx/genotype_info/Genotype_VariantsInfo_matched_PGCgwas-CADgwas_" \
   --InfoFold "${path_to_figshare}/GTEx/tissues/${tissue}/" \
   --covDat_file "${path_to_data}/example_sample_cov.txt" \
-  --outFold "${path_to_results}"
+  --outFold "${path_to_results}/"
 ```
 
 Here, `--outTrain_fold` is a directory which contains model files `resPrior_regEval_allchr.txt` and
