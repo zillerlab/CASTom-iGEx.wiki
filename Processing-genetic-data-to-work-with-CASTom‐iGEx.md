@@ -25,13 +25,11 @@ These steps are achieved using common genetics software, as well as two custom s
 `Software/model_prediction/`.
 
 The first step is to convert new genotype data to a format suitable for the subsequent steps. As starting formats 
-can be very different, the specifics depend heavily on the format of your data. Importantly, the output must be in
-gzipped oxford format (`.gen.gz` + `.sample`, see https://www.cog-genomics.org/plink/2.0/input#oxford), split by 
-chromosomes. 
+can be very different, the specifics depend heavily on the format of your data. However, for most of the common formats, 
+this step can be done using PLINK 2.0 (https://www.cog-genomics.org/plink/2.0/). 
 
-This step can typically be done using PLINK 2.0 (https://www.cog-genomics.org/plink/2.0/). For example data in BGEN
-format (`exampleDataset.bed` + `exampleDataset.bim` + `exampleDataset.fam`) not split by chromosomes, the command will
-look like this:
+We will use an example dataset in BGEN format (`exampleDataset.bed` + `exampleDataset.bim` + `exampleDataset.fam`) 
+not split by chromosomes.
 
 We start with summarizing the information about the variants in the example dataset, including alternative allele
 frequencies:
@@ -58,6 +56,10 @@ ${path_to_castom}/Software/model_prediction/matchGenotypeModel.R \
   --altFrqDiff 0.15 \
   --outInfoFold "${path_to_data}"
 ```
+
+Internally, the matching is done via comparing the position and the reference/alternative alleles for each SNPs to
+the variant annotation from the reference model. If the alleles do not match, the script will automatically try to 
+flip reference and alternative alleles to match the model. If the alleles still do not match, the SNP is discarded.
 
 For this example, we use a model trained on GTEx. Here, `--varInfoFile` is the path to the reference variant
 annotation files, including the prefix (until `chr...`). Similarly, `--aFreqFile` points to the prefix of the .afreq 
